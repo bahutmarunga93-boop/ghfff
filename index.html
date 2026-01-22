@@ -1,0 +1,525 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Brick Breaker - Phaser Game</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            font-family: 'Arial', sans-serif;
+            overflow: hidden;
+        }
+        #game-container {
+            box-shadow: 0 10px 40px rgba(0, 0, 0, 0.3);
+            border-radius: 10px;
+            overflow: hidden;
+        }
+    </style>
+</head>
+<body>
+    <div id="game-container"></div>
+    <script src="https://cdn.jsdelivr.net/npm/phaser@3.55.2/dist/phaser.min.js"></script>
+    <script>
+        // Game configuration
+        const config = {
+            type: Phaser.AUTO,
+            width: 800,
+            height: 600,
+            parent: 'game-container',
+            backgroundColor: '#1a1a2e',
+            physics: {
+                default: 'arcade',
+                arcade: {
+                    debug: false
+                }
+            },
+            scene: {
+                preload: preload,
+                create: create,
+                update: update
+            },
+            scale: {
+                mode: Phaser.Scale.FIT,
+                autoCenter: Phaser.Scale.CENTER_BOTH
+            }
+        };
+
+        const game = new Phaser.Game(config);
+
+        // Game variables
+        let paddle;
+        let ball;
+        let bricks;
+        let score = 0;
+        let lives = 3;
+        let level = 1;
+        let scoreText;
+        let livesText;
+        let levelText;
+        let gameOverText;
+        let winText;
+        let restartButton;
+        let ballOnPaddle = true;
+        let ballVelocityMultiplier = 1;
+
+        // Level configurations
+        const levelConfigs = [
+            {
+                rows: 3,
+                cols: 8,
+                colors: [0xff6b6b, 0xfeca57, 0x48dbfb],
+                speed: 300
+            },
+            {
+                rows: 4,
+                cols: 9,
+                colors: [0xff6b6b, 0xfeca57, 0x48dbfb, 0xee5a6f],
+                speed: 350
+            },
+            {
+                rows: 5,
+                cols: 10,
+                colors: [0xff6b6b, 0xfeca57, 0x48dbfb, 0xee5a6f, 0xc44569],
+                speed: 400
+            },
+            {
+                rows: 5,
+                cols: 10,
+                colors: [0xff6b6b, 0xfeca57, 0x48dbfb, 0xee5a6f, 0xc44569],
+                speed: 450,
+                pattern: 'checkerboard'
+            },
+            {
+                rows: 6,
+                cols: 11,
+                colors: [0xff6b6b, 0xfeca57, 0x48dbfb, 0xee5a6f, 0xc44569, 0x0abde3],
+                speed: 500,
+                pattern: 'pyramid'
+            }
+        ];
+
+        function preload() {
+            // Create simple shapes for game objects
+            createPaddleTexture(this);
+            createBallTexture(this);
+            createBrickTexture(this);
+            
+            // Create simple sound effects using Web Audio API
+            createSounds(this);
+        }
+
+        function createPaddleTexture(scene) {
+            const graphics = scene.add.graphics();
+            graphics.fillStyle(0x00d2ff, 1);
+            graphics.fillRoundedRect(0, 0, 120, 20, 10);
+            graphics.generateTexture('paddle', 120, 20);
+            graphics.destroy();
+        }
+
+        function createBallTexture(scene) {
+            const graphics = scene.add.graphics();
+            graphics.fillStyle(0xffffff, 1);
+            graphics.fillCircle(10, 10, 10);
+            graphics.generateTexture('ball', 20, 20);
+            graphics.destroy();
+        }
+
+        function createBrickTexture(scene) {
+            const graphics = scene.add.graphics();
+            graphics.fillStyle(0xffffff, 1);
+            graphics.fillRoundedRect(2, 2, 66, 26, 5);
+            graphics.lineStyle(2, 0x000000, 0.3);
+            graphics.strokeRoundedRect(2, 2, 66, 26, 5);
+            graphics.generateTexture('brick', 70, 30);
+            graphics.destroy();
+        }
+
+        function createSounds(scene) {
+            // Simple beep sounds using oscillators
+            scene.paddleSound = {
+                play: () => playTone(200, 0.1, 'sine')
+            };
+            scene.brickSound = {
+                play: () => playTone(400, 0.1, 'square')
+            };
+            scene.wallSound = {
+                play: () => playTone(150, 0.1, 'sine')
+            };
+            scene.loseLifeSound = {
+                play: () => playTone(100, 0.3, 'sawtooth')
+            };
+            scene.winSound = {
+                play: () => {
+                    playTone(400, 0.1, 'sine');
+                    setTimeout(() => playTone(500, 0.1, 'sine'), 100);
+                    setTimeout(() => playTone(600, 0.2, 'sine'), 200);
+                }
+            };
+        }
+
+        function playTone(frequency, duration, type) {
+            if (!window.AudioContext && !window.webkitAudioContext) return;
+            
+            const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            const oscillator = audioContext.createOscillator();
+            const gainNode = audioContext.createGain();
+
+            oscillator.connect(gainNode);
+            gainNode.connect(audioContext.destination);
+
+            oscillator.frequency.value = frequency;
+            oscillator.type = type;
+            gainNode.gain.setValueAtTime(0.1, audioContext.currentTime);
+            gainNode.gain.exponentialRampToValueAtTime(0.01, audioContext.currentTime + duration);
+
+            oscillator.start(audioContext.currentTime);
+            oscillator.stop(audioContext.currentTime + duration);
+        }
+
+        function create() {
+            // Create paddle
+            paddle = this.physics.add.sprite(400, 550, 'paddle');
+            paddle.setImmovable(true);
+            paddle.body.setCollideWorldBounds(true);
+
+            // Create ball
+            ball = this.physics.add.sprite(400, 530, 'ball');
+            ball.setCollideWorldBounds(true);
+            ball.setBounce(1);
+            ball.setData('onPaddle', true);
+
+            // Create UI text
+            scoreText = this.add.text(16, 16, 'Score: 0', {
+                fontSize: '20px',
+                fill: '#fff',
+                fontStyle: 'bold'
+            });
+
+            livesText = this.add.text(16, 45, 'Lives: 3', {
+                fontSize: '20px',
+                fill: '#fff',
+                fontStyle: 'bold'
+            });
+
+            levelText = this.add.text(700, 16, 'Level: 1', {
+                fontSize: '20px',
+                fill: '#fff',
+                fontStyle: 'bold'
+            });
+
+            // Create bricks for first level
+            createBricks(this);
+
+            // Set up collisions
+            this.physics.add.collider(ball, paddle, hitPaddle, null, this);
+            this.physics.add.collider(ball, bricks, hitBrick, null, this);
+
+            // Input handling
+            this.input.on('pointermove', (pointer) => {
+                paddle.x = Phaser.Math.Clamp(pointer.x, 60, 740);
+                
+                if (ballOnPaddle) {
+                    ball.x = paddle.x;
+                }
+            });
+
+            this.input.on('pointerdown', () => {
+                if (ballOnPaddle) {
+                    launchBall(this);
+                }
+            });
+
+            // Start instruction
+            const startText = this.add.text(400, 300, 'Click to Start!', {
+                fontSize: '32px',
+                fill: '#fff',
+                fontStyle: 'bold'
+            });
+            startText.setOrigin(0.5);
+            
+            this.time.delayedCall(2000, () => {
+                startText.destroy();
+            });
+        }
+
+        function createBricks(scene) {
+            if (bricks) {
+                bricks.clear(true, true);
+            }
+
+            bricks = scene.physics.add.staticGroup();
+
+            const config = levelConfigs[level - 1];
+            const brickWidth = 70;
+            const brickHeight = 30;
+            const padding = 5;
+            const offsetX = (800 - (config.cols * (brickWidth + padding))) / 2;
+            const offsetY = 80;
+
+            for (let row = 0; row < config.rows; row++) {
+                for (let col = 0; col < config.cols; col++) {
+                    let shouldCreateBrick = true;
+
+                    // Apply patterns for higher levels
+                    if (config.pattern === 'checkerboard' && (row + col) % 2 === 0) {
+                        shouldCreateBrick = false;
+                    } else if (config.pattern === 'pyramid') {
+                        const centerCol = Math.floor(config.cols / 2);
+                        const maxDistance = Math.floor(config.cols / 2);
+                        const allowedDistance = row;
+                        if (Math.abs(col - centerCol) > allowedDistance) {
+                            shouldCreateBrick = false;
+                        }
+                    }
+
+                    if (shouldCreateBrick) {
+                        const x = offsetX + col * (brickWidth + padding) + brickWidth / 2;
+                        const y = offsetY + row * (brickHeight + padding) + brickHeight / 2;
+
+                        const brick = bricks.create(x, y, 'brick');
+                        const colorIndex = row % config.colors.length;
+                        brick.setTint(config.colors[colorIndex]);
+                        brick.setData('points', (config.rows - row) * 10);
+                    }
+                }
+            }
+        }
+
+        function launchBall(scene) {
+            ballOnPaddle = false;
+            const config = levelConfigs[level - 1];
+            ball.setVelocity(
+                Phaser.Math.Between(-200, 200),
+                -config.speed * ballVelocityMultiplier
+            );
+        }
+
+        function hitPaddle(ball, paddle) {
+            this.paddleSound.play();
+
+            const diff = ball.x - paddle.x;
+            const normalizedDiff = diff / (paddle.width / 2);
+            ball.setVelocityX(normalizedDiff * 300);
+
+            // Ensure ball doesn't get stuck
+            if (Math.abs(ball.body.velocity.x) < 50) {
+                ball.setVelocityX(Phaser.Math.Between(-150, 150));
+            }
+        }
+
+        function hitBrick(ball, brick) {
+            this.brickSound.play();
+            
+            brick.disableBody(true, true);
+            
+            const points = brick.getData('points');
+            score += points;
+            scoreText.setText('Score: ' + score);
+
+            // Add particle effect
+            createBrickParticles(this, brick.x, brick.y, brick.tintTopLeft);
+
+            // Check if all bricks are destroyed
+            if (bricks.countActive() === 0) {
+                levelComplete(this);
+            }
+        }
+
+        function createBrickParticles(scene, x, y, color) {
+            for (let i = 0; i < 8; i++) {
+                const particle = scene.add.rectangle(x, y, 4, 4, color);
+                scene.tweens.add({
+                    targets: particle,
+                    x: x + Phaser.Math.Between(-50, 50),
+                    y: y + Phaser.Math.Between(-50, 50),
+                    alpha: 0,
+                    duration: 500,
+                    onComplete: () => particle.destroy()
+                });
+            }
+        }
+
+        function levelComplete(scene) {
+            ball.setVelocity(0);
+            ballOnPaddle = true;
+            
+            if (level < levelConfigs.length) {
+                level++;
+                levelText.setText('Level: ' + level);
+                ballVelocityMultiplier += 0.1;
+                
+                const levelCompleteText = scene.add.text(400, 300, `Level ${level - 1} Complete!`, {
+                    fontSize: '32px',
+                    fill: '#feca57',
+                    fontStyle: 'bold'
+                });
+                levelCompleteText.setOrigin(0.5);
+
+                scene.winSound.play();
+                
+                scene.time.delayedCall(2000, () => {
+                    levelCompleteText.destroy();
+                    createBricks(scene);
+                    resetBall(scene);
+                });
+            } else {
+                gameWon(scene);
+            }
+        }
+
+        function gameWon(scene) {
+            ball.setVelocity(0);
+            
+            winText = scene.add.text(400, 250, 'YOU WIN!', {
+                fontSize: '48px',
+                fill: '#feca57',
+                fontStyle: 'bold'
+            });
+            winText.setOrigin(0.5);
+
+            const finalScoreText = scene.add.text(400, 310, `Final Score: ${score}`, {
+                fontSize: '24px',
+                fill: '#fff',
+                fontStyle: 'bold'
+            });
+            finalScoreText.setOrigin(0.5);
+
+            scene.winSound.play();
+
+            createRestartButton(scene);
+        }
+
+        function resetBall(scene) {
+            ball.setPosition(paddle.x, 530);
+            ball.setVelocity(0);
+            ballOnPaddle = true;
+        }
+
+        function loseLife(scene) {
+            lives--;
+            livesText.setText('Lives: ' + lives);
+            scene.loseLifeSound.play();
+
+            if (lives === 0) {
+                gameOver(scene);
+            } else {
+                resetBall(scene);
+            }
+        }
+
+        function gameOver(scene) {
+            ball.setVelocity(0);
+            
+            gameOverText = scene.add.text(400, 250, 'GAME OVER', {
+                fontSize: '48px',
+                fill: '#ff6b6b',
+                fontStyle: 'bold'
+            });
+            gameOverText.setOrigin(0.5);
+
+            const finalScoreText = scene.add.text(400, 310, `Final Score: ${score}`, {
+                fontSize: '24px',
+                fill: '#fff',
+                fontStyle: 'bold'
+            });
+            finalScoreText.setOrigin(0.5);
+
+            createRestartButton(scene);
+        }
+
+        function createRestartButton(scene) {
+            const buttonBg = scene.add.rectangle(400, 380, 200, 50, 0x00d2ff);
+            buttonBg.setInteractive();
+            
+            const buttonText = scene.add.text(400, 380, 'RESTART', {
+                fontSize: '24px',
+                fill: '#000',
+                fontStyle: 'bold'
+            });
+            buttonText.setOrigin(0.5);
+
+            buttonBg.on('pointerdown', () => {
+                restartGame(scene);
+            });
+
+            buttonBg.on('pointerover', () => {
+                buttonBg.setFillStyle(0x48dbfb);
+            });
+
+            buttonBg.on('pointerout', () => {
+                buttonBg.setFillStyle(0x00d2ff);
+            });
+
+            restartButton = { bg: buttonBg, text: buttonText };
+        }
+
+        function restartGame(scene) {
+            score = 0;
+            lives = 3;
+            level = 1;
+            ballVelocityMultiplier = 1;
+            ballOnPaddle = true;
+
+            scoreText.setText('Score: 0');
+            livesText.setText('Lives: 3');
+            levelText.setText('Level: 1');
+
+            if (gameOverText) gameOverText.destroy();
+            if (winText) winText.destroy();
+            if (restartButton) {
+                restartButton.bg.destroy();
+                restartButton.text.destroy();
+            }
+
+            // Remove any final score text
+            scene.children.list.forEach(child => {
+                if (child.text && child.text.includes('Final Score')) {
+                    child.destroy();
+                }
+            });
+
+            createBricks(scene);
+            resetBall(scene);
+        }
+
+        function update() {
+            // Check if ball fell off the bottom
+            if (ball.y > 600) {
+                loseLife(this);
+            }
+
+            // Prevent ball from getting stuck horizontally
+            if (Math.abs(ball.body.velocity.x) < 30 && !ballOnPaddle) {
+                ball.setVelocityX(Phaser.Math.Between(-150, 150));
+            }
+
+            // Ensure consistent ball speed
+            if (!ballOnPaddle) {
+                const speed = Math.sqrt(
+                    ball.body.velocity.x ** 2 + ball.body.velocity.y ** 2
+                );
+                const config = levelConfigs[level - 1];
+                const targetSpeed = config.speed * ballVelocityMultiplier;
+
+                if (Math.abs(speed - targetSpeed) > 50) {
+                    const ratio = targetSpeed / speed;
+                    ball.setVelocity(
+                        ball.body.velocity.x * ratio,
+                        ball.body.velocity.y * ratio
+                    );
+                }
+            }
+        }
+    </script>
+</body>
+</html>
